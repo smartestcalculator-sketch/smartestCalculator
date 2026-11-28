@@ -44,12 +44,15 @@
         </label>
       </div>
     </header>
-    <section id="intro-comic" aria-label="開場漫畫" hidden>
+    <section id="intro-comic" class="comic" aria-label="開場漫畫" hidden>
       <img
         id="intro-comic-page"
         src="intro_1.png"
         alt="開場漫畫，第 1 張，共 7 張"
       />
+    </section>
+    <section id="ending-comic" class="comic" aria-label="結局漫畫" hidden>
+      <img id="ending-comic-page" alt="" />
     </section>
     <div id="opening" lang="en" hidden>
       <div class="opening-log">
@@ -189,6 +192,7 @@
     <script src="calculator.js"></script>
     <script src="distractions.js"></script>
     <script src="js/effect.js"></script>
+    <script src="js/comic.js"></script>
     <script src="game.js"></script>
     <script src="opening.js"></script>
     <script type="module" src="scene.js"></script>

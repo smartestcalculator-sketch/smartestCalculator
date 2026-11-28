@@ -3,7 +3,6 @@
 {
   const opening = document.getElementById("opening");
   const comic = document.getElementById("intro-comic");
-  const comicPage = document.getElementById("intro-comic-page");
   const percent = document.getElementById("opening-percent");
   const welcome = document.getElementById("welcome");
   const skip = document.getElementById("skip-opening");
@@ -17,9 +16,7 @@
   let progressFrame;
   let lineIndex = 0;
   let characterIndex = 0;
-  let comicPageNumber = 1;
-  const comicPageCount = 7;
-  const comicPageHoldMs = 3000;
+  let cancelComic;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
   // 首頁文字顯示完畢後，開放開始遊戲。
@@ -37,7 +34,7 @@
     clearTimeout(introTimer);
     cancelAnimationFrame(progressFrame);
     opening.hidden = true;
-    comic.hidden = true;
+    cancelComic?.();
     skip.hidden = true;
     welcome.classList.remove("welcome-opening");
     if (animateTyping) typeNextCharacter();
@@ -89,61 +86,14 @@
     }, openingMs);
   }
 
-  // 提前載入下一張，減少自動翻頁時的等待。
-  function preloadNextComicPage() {
-    const nextPage = new Image();
-    nextPage.src = `intro_${comicPageNumber + 1}.png`;
-  }
-
-  // 先淡出目前的圖片，再換圖。
-  async function fadeComicPage(from, to) {
-    if (reducedMotion.matches) return;
-    const animation = comicPage.animate([{ opacity: from }, { opacity: to }], {
-      duration: 450,
-      easing: "ease-in-out",
-      fill: "forwards",
-    });
-    await animation.finished;
-    comicPage.style.opacity = to;
-    animation.cancel();
-  }
-
-  async function advanceComicPage() {
-    await fadeComicPage(1, 0);
-    if (comic.hidden) return;
-    if (comicPageNumber === comicPageCount) {
-      showWelcome(!reducedMotion.matches);
-      return;
-    }
-    comicPage.style.opacity = "0";
-    comicPageNumber++;
-    comicPage.src = `intro_${comicPageNumber}.png`;
-    comicPage.alt = `開場漫畫，第 ${comicPageNumber} 張，共 ${comicPageCount} 張`;
-    if (comicPageNumber < comicPageCount) preloadNextComicPage();
-    await revealComicPage();
-  }
-
-  async function revealComicPage() {
-    // 圖片解碼完成後再淡入，讀取較慢時也維持黑底。
-    await comicPage.decode().catch(() => {});
-    if (comic.hidden) return;
-    await fadeComicPage(0, 1);
-    if (comic.hidden) return;
-    comicPage.style.opacity = "";
-    // 從淡入完成後開始計時，每張完整顯示三秒。
-    introTimer = setTimeout(advanceComicPage, comicPageHoldMs);
-  }
   skip.onclick = () => {
     showWelcome(true);
   };
 
-  // 開機時預載第一張，顯示漫畫時再預載下一張。
   function showComic() {
-    comicPage.style.opacity = "0";
-    comic.hidden = false;
+    cancelComic = playComic(comic, "開場漫畫", 7, (page) => `intro_${page}.png`,
+      () => showWelcome(!reducedMotion.matches));
     skip.focus({ preventScroll: true });
-    preloadNextComicPage();
-    revealComicPage();
   }
 
   startButton.hidden = true;

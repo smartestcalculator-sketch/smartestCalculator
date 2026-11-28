@@ -253,7 +253,7 @@ function finishAnswer(timeout = false) {
   document.body.classList.remove("danger");
   if (takingRetake) {
     const correct = !timeout && Math.abs(value - RETAKE_QUESTION.answer) < 0.000001;
-    end({ raw: timeout ? "逾時未作答" : raw, correct, timeout });
+    grade({ raw: timeout ? "逾時未作答" : raw, correct, timeout });
     return;
   }
   const correct =
@@ -281,16 +281,21 @@ function finishAnswer(timeout = false) {
     else next();
   }, Math.max(CONFIG.reactionMs, Math.ceil(remainingDistractionMs())));
 }
-function grade() {
+function grade(retakeResult) {
   muteDistractionSounds();
   setPhase("grading");
   reaction("away");
   show("grading");
   $("system").textContent = "HOMEWORK SUBMITTED";
   transition = setTimeout(() => {
+    // 補考沿用老師批改畫面，批改完直接播放結局二。
+    if (retakeResult) {
+      playEndingComic(2, retakeResult);
+      return;
+    }
     const correct = results.filter((result) => result.correct).length;
     if (correct / QUESTIONS.length >= CONFIG.passRate) {
-      end();
+      playEndingComic(1);
       return;
     }
     setPhase("retake");
@@ -300,6 +305,13 @@ function grade() {
     $("start-retake").focus();
   }, CONFIG.gradingMs);
 }
+// 批改或補考結束後，先播放漫畫，再顯示原本的結局結果。
+function playEndingComic(number, retakeResult) {
+  setPhase("ending-comic");
+  show("ending-comic");
+  playComic($("ending-comic"), `結局 ${number} 漫畫`, 4, (page) => `end${number}_${page}.PNG`,
+    () => end(retakeResult));
+}
 function end(retakeResult) {
   setPhase("ending");
   show("ending");
@@ -307,8 +319,8 @@ function end(retakeResult) {
   const passed = !retakeResult;
   reaction(passed ? "sold" : "discarded");
   $("ending-tag").textContent = passed
-    ? "ENDING 02 / RESEARCH PROPERTY"
-    : "ENDING 01 / DISPOSED";
+    ? "ENDING 01 / RESEARCH PROPERTY"
+    : "ENDING 02 / DISPOSED";
   $("ending-title").textContent = passed ? "你算得太好了。" : "你是個沒用的東西。";
   $("ending-story").textContent = passed
     ? "老師發現這台老式人類計算機的異常準確率。小羅把你高價賣給了科學家。你被送進研究所，成為下一項實驗的編號。恭喜，你還有使用價值。"
