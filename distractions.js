@@ -29,11 +29,13 @@ const distractionAssets = new Map([
 ]);
 const distractionLayer = document.getElementById("distractions");
 const activeDistractions = new Map();
+let distractionVisualsPausedAt = null;
 const distractionSounds = new Map();
 const playingDistractionSounds = new Map();
 const shownAnswerDistractions = new Set();
 let pendingAnswerDistraction;
 let questionReplays = [];
+let error404Triggered = false;
 
 for (const { images } of distractionAssets.values()) {
   for (const file of images) {
@@ -124,15 +126,50 @@ function muteDistractionSounds() {
   playingDistractionSounds.clear();
 }
 
+function scheduleDistractionVisual(timers, timer) {
+  timer.id = setTimeout(() => {
+    timers.delete(timer);
+    timer.callback();
+  }, Math.max(0, timer.dueAt - performance.now()));
+}
+
+function pauseDistractionVisuals() {
+  if (distractionVisualsPausedAt !== null) return;
+  distractionVisualsPausedAt = performance.now();
+  for (const { timers } of activeDistractions.values()) {
+    for (const timer of timers) clearTimeout(timer.id);
+  }
+}
+
+function resumeDistractionVisuals() {
+  if (distractionVisualsPausedAt === null) return;
+  const pausedFor = performance.now() - distractionVisualsPausedAt;
+  distractionVisualsPausedAt = null;
+  for (const { timers } of activeDistractions.values()) {
+    for (const timer of timers) {
+      timer.dueAt += pausedFor;
+      scheduleDistractionVisual(timers, timer);
+    }
+  }
+}
+
 function showDistraction(number) {
   const effect = distractionAssets.get(number);
   if (!effect) return;
+  if (number === "404") error404Triggered = true;
   // 音效的重播不受圖片是否還在畫面上影響。
   playDistractionSound(number);
-  if (activeDistractions.has(number)) return;
+  const existing = activeDistractions.get(number);
+  if (existing) {
+    activeDistractions.delete(number);
+    activeDistractions.set(number, existing);
+    window.dispatchEvent(new Event("distraction:change"));
+    return;
+  }
 
   const group = document.createElement("div");
   group.className = `distraction distraction-${number}`;
+  group.setAttribute("aria-hidden", "true");
   // 67 用畫面晃動與符號取代圖片。
   if (number === "67") {
     for (const symbol of ["6", "7"]) {
@@ -161,7 +198,13 @@ function showDistraction(number) {
     slogan.textContent = effect.slogan;
     group.append(slogan);
   }
-  const timers = [];
+  const timers = new Set();
+  const startedAt = distractionVisualsPausedAt ?? performance.now();
+  function addVisualTimer(callback, delay) {
+    const timer = { callback, dueAt: startedAt + delay };
+    timers.add(timer);
+    if (distractionVisualsPausedAt === null) scheduleDistractionVisual(timers, timer);
+  }
   if (effect.quote) {
     const quote = document.createElement("blockquote");
     quote.textContent = effect.quote;
@@ -175,29 +218,116 @@ function showDistraction(number) {
     stages.forEach((stage, index) => {
       if (index === 0) return;
       stage.hidden = true;
-      timers.push(setTimeout(() => {
+      addVisualTimer(() => {
         stages[index - 1].hidden = true;
         stage.hidden = false;
-      }, interval * index));
+      }, interval * index);
     });
   }
   distractionLayer.append(group);
-  const active = { timers, endsAt: performance.now() + effect.duration };
-  timers.push(setTimeout(() => {
+  const active = { timers };
+  const hasDanceOutro = number === "3" || number === "5";
+  if (hasDanceOutro) {
+    addVisualTimer(() => {
+      group.classList.add("distraction-dance-outro");
+      window.dispatchEvent(new Event("distraction:change"));
+    }, effect.duration);
+  }
+  addVisualTimer(() => {
     group.remove();
     activeDistractions.delete(number);
-  }, effect.duration));
+    window.dispatchEvent(new Event("distraction:change"));
+  }, effect.duration + (hasDanceOutro ? 9 / 24 * 1000 : 0));
   activeDistractions.set(number, active);
+  window.dispatchEvent(new Event("distraction:change"));
+}
+
+function activeDistractionNumber() {
+  const key = Array.from(activeDistractions.keys()).at(-1);
+  return key === "404-popups" ? "404" : key;
+}
+
+function show404Popups() {
+  error404Triggered = true;
+  const key = "404-popups";
+  const group = document.createElement("div");
+  group.className = "distraction distraction-404-popups";
+  const [file] = distractionAssets.get("404").images;
+  const offsets = [[2, 0], [1, 1], [0, 2], [1, 3], [2, 4], [3, 5], [4, 6], [5, 7], [6, 8], [5, 9]];
+  let topLayer = offsets.length;
+  const timers = new Set();
+  const startedAt = performance.now();
+  activeDistractions.set(key, { timers });
+  // 同一波視窗共用一次音效，每個視窗可獨立關閉。
+  for (const [slot, [x, y]] of offsets.entries()) {
+    const index = slot + 1;
+    const popup = document.createElement("section");
+    popup.className = "distraction-404-popup";
+    popup.style.setProperty("--popup-x", x);
+    popup.style.setProperty("--popup-y", y);
+    popup.style.zIndex = index;
+    popup.setAttribute("aria-label", `錯誤 404 視窗 ${index}`);
+    const bar = document.createElement("div");
+    bar.className = "distraction-404-title";
+    bar.textContent = "ERROR 404";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "×";
+    close.setAttribute("aria-label", `關閉錯誤 404 視窗 ${index}`);
+    let drag;
+    bar.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || event.target === close || drag) return;
+      const bounds = popup.getBoundingClientRect();
+      drag = { id: event.pointerId, x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+      popup.style.zIndex = ++topLayer;
+      bar.setPointerCapture(event.pointerId);
+    });
+    bar.addEventListener("pointermove", (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const maxX = Math.max(0, group.clientWidth - popup.offsetWidth);
+      const maxY = Math.max(0, group.clientHeight - bar.offsetHeight);
+      popup.style.left = `${Math.min(maxX, Math.max(0, event.clientX - drag.x))}px`;
+      popup.style.top = `${Math.min(maxY, Math.max(0, event.clientY - drag.y))}px`;
+    });
+    bar.addEventListener("lostpointercapture", () => { drag = undefined; });
+    close.addEventListener("click", () => {
+      popup.remove();
+      if (group.childElementCount || timers.size) return;
+      group.remove();
+      activeDistractions.delete(key);
+      const playback = playingDistractionSounds.get("404");
+      playingDistractionSounds.delete("404");
+      playback?.stop?.();
+      window.dispatchEvent(new Event("distraction:change"));
+    });
+    const image = document.createElement("img");
+    image.src = file;
+    image.alt = "ERROR 404 NOT FOUND";
+    bar.append(close);
+    popup.append(bar, image);
+    if (slot === 0) {
+      group.append(popup);
+    } else {
+      // 共用事件計時器，交卷或超時時一併取消尚未出現的視窗。
+      const timer = { dueAt: startedAt + slot * 200, callback: () => group.append(popup) };
+      timers.add(timer);
+      scheduleDistractionVisual(timers, timer);
+    }
+  }
+  distractionLayer.append(group);
+  playDistractionSound("404");
+  window.dispatchEvent(new Event("distraction:change"));
 }
 
 function beginDistractionRound(text) {
+  error404Triggered = false;
   muteDistractionSounds();
   shownAnswerDistractions.clear();
   const cues = new Map();
   const seen = new Set();
   for (const match of text.matchAll(/\d+/g)) {
     const [number] = match;
-    if (!distractionAssets.has(number) || seen.has(number)) continue;
+    if (!distractionAssets.has(number)) continue;
     seen.add(number);
     const charactersRead = Array.from(text.slice(0, match.index + number.length)).length;
     cues.set(charactersRead, number);
@@ -211,7 +341,9 @@ function beginDistractionRound(text) {
 function replayQuestionDistractions(elapsed, remaining) {
   while (questionReplays.length && questionReplays[0].elapsed <= elapsed) {
     const { number } = questionReplays.shift();
-    if (remaining * 1000 >= distractionAssets.get(number).duration) showDistraction(number);
+    if (remaining <= 0) continue;
+    if (number === "404") show404Popups();
+    else if (remaining * 1000 >= distractionAssets.get(number).duration) showDistraction(number);
   }
 }
 
@@ -232,18 +364,15 @@ function queueAnswerDistractions(raw) {
   pendingAnswerDistraction = setTimeout(() => showAnswerDistractions(raw), 350);
 }
 
-function remainingDistractionMs() {
-  const now = performance.now();
-  return Math.max(0, ...Array.from(activeDistractions.values(), ({ endsAt }) => endsAt - now));
-}
-
 function resetDistractions() {
+  error404Triggered = false;
   cancelPendingAnswerDistraction();
   muteDistractionSounds();
   questionReplays = [];
   for (const { timers } of activeDistractions.values()) {
-    for (const timer of timers) clearTimeout(timer);
+    for (const timer of timers) clearTimeout(timer.id);
   }
   activeDistractions.clear();
   distractionLayer.replaceChildren();
+  window.dispatchEvent(new Event("distraction:change"));
 }

@@ -10,6 +10,7 @@ import {
   resizeRenderSurface,
   setupLighting,
   setupMaterials,
+  updateCylinderLight,
   createLightingUpdater,
   updateEyeGlow,
 } from "./render.js";
@@ -24,7 +25,7 @@ import {
 
 const CONFIG = {
   modelPath: "./glt/",
-  models: ["robot", "container", "brain", "background"],
+  models: ["robot", "container", "brain", "cylinder", "background"],
 
   cameraFov: 45,
   cameraDistance: 24,
@@ -119,6 +120,42 @@ const models = {};
 const mixers = {};
 const actions = {};
 const modelSizes = {};
+// Brain 與 Cylinder 各自有舞蹈軌道，以原始 24 FPS 換算循環範圍。
+const danceLoopStart = 24 / 24;
+const danceLoopEnd = 118 / 24;
+const danceOutroStart = 120 / 24;
+
+function syncDistractionDance() {
+  const fiveActive = Boolean(document.querySelector("#distractions .distraction-5"));
+  const active = fiveActive || Boolean(document.querySelector("#distractions .distraction-3"));
+  const outro = active && !document.querySelector(
+    "#distractions :is(.distraction-3, .distraction-5):not(.distraction-dance-outro)",
+  );
+  if (models.cylinder) models.cylinder.visible = active;
+  updateCylinderLight(models.cylinder, fiveActive);
+  const dances = [actions.brain?.dance, actions.cylinder?.dance];
+  const time = dances.find((dance) => dance?.isRunning())?.time ?? 0;
+  for (const dance of dances) {
+    if (!dance) continue;
+    if (reducedMotion || !active) {
+      dance.stop();
+      dance.setLoop(THREE.LoopRepeat, Infinity);
+    } else if (outro) {
+      if (dance.loop === THREE.LoopOnce) continue;
+      // Brain 只有前 118 幀，收尾期間停在最後姿勢。
+      dance.reset().setLoop(THREE.LoopOnce, 1).play();
+      dance.clampWhenFinished = true;
+      dance.time = Math.min(danceOutroStart, dance.getClip().duration);
+    } else if (!dance.isRunning() || dance.loop === THREE.LoopOnce) {
+      const restarting = dance.loop === THREE.LoopOnce;
+      dance.reset().setLoop(THREE.LoopRepeat, Infinity).play();
+      dance.clampWhenFinished = false;
+      dance.time = restarting || time >= danceLoopEnd ? 0 : time;
+    }
+  }
+}
+
+window.addEventListener("distraction:change", syncDistractionDance);
 
 // ========================================
 // MODEL GROUPS
@@ -210,6 +247,26 @@ robotLightAnchor.add(lights.red);
 // ========================================
 
 const eyeLights = [];
+const dialogue = document.getElementById("dialogue");
+const dialogueAnchor = new THREE.Vector3();
+
+// 作答時以小羅右眼為基準，將對話放在頭部右上方。
+function updateDialoguePosition() {
+  if (document.body.dataset.phase !== "answering" || !dialogue.textContent || !eyeLights.length) return;
+
+  let right = -Infinity;
+  let height = 0;
+  for (const eyeLight of eyeLights) {
+    eyeLight.getWorldPosition(dialogueAnchor).project(camera);
+    right = Math.max(right, dialogueAnchor.x);
+    height += dialogueAnchor.y;
+  }
+
+  const x = ((right + 1) / 2 + 0.07) * window.innerWidth;
+  const y = ((1 - height / eyeLights.length) / 2 - 0.225) * window.innerHeight;
+  dialogue.style.setProperty("--dialogue-x", `${x}px`);
+  dialogue.style.setProperty("--dialogue-y", `${y}px`);
+}
 
 lights.red.intensity = 0;
 
@@ -417,6 +474,8 @@ function updateContainerPlacement() {
 // ========================================
 
 function updateBrainPlacement() {
+  // 兩個 GLB 使用相同的建模座標，Cylinder 沿用 Brain 的置中位移。
+  if (models.cylinder && models.brain) models.cylinder.position.copy(models.brain.position);
   if (!models.brain || !models.container) return;
 
   const config = CONFIG.brainInside;
@@ -565,6 +624,9 @@ async function loadModel(name) {
     containerGroup.add(model);
   } else if (name === "brain") {
     brainGroup.add(model);
+  } else if (name === "cylinder") {
+    model.visible = false;
+    brainGroup.add(model);
   } else if (name === "background") {
     backgroundGroup.add(model);
     addRoomLights(model);
@@ -592,6 +654,7 @@ async function loadModel(name) {
       }
     }
   }
+  if (name === "brain" || name === "cylinder") syncDistractionDance();
 
   updateAllPlacements();
 
@@ -725,11 +788,27 @@ function updateBrainMotion(time, reaction, delta) {
 
 const clock = new THREE.Clock();
 let elapsedTime = 0;
+const surprisePosition = new THREE.Vector3();
+const surpriseBounds = new THREE.Box3();
+const surprise = document.getElementById("brain-surprise");
+let surprisePositioned = false;
 
 function animate() {
   requestAnimationFrame(animate);
 
   const delta = Math.min(clock.getDelta(), 0.05);
+  // 持續讀取時鐘，恢復時從暫停的畫格接續。
+  if (document.body.classList.contains("thought-jumping")) {
+    if (!surprisePositioned && models.brain) {
+      surpriseBounds.setFromObject(brainGroup);
+      surprisePosition.copy(surpriseBounds.max).project(camera);
+      surprise.style.left = `${THREE.MathUtils.clamp(50 + surprisePosition.x * 50, 6, 94)}%`;
+      surprise.style.top = `${THREE.MathUtils.clamp(50 - surprisePosition.y * 50, 8, 92)}%`;
+      surprisePositioned = true;
+    }
+    return;
+  }
+  surprisePositioned = false;
 
   elapsedTime += delta;
 
@@ -746,12 +825,18 @@ function animate() {
   }
 
   if (!reducedMotion) {
-  updateRobotAnimation(delta);
+    updateRobotAnimation(delta);
 
-  for (const mixer of Object.values(mixers)) {
-    mixer.update(delta);
+    // 首次從開頭播放，抵達第 118 幀後回到第 24 幀並保留跨幀時間。
+    for (const dance of [actions.brain?.dance, actions.cylinder?.dance]) {
+      if (dance?.isRunning() && dance.loop === THREE.LoopRepeat && dance.time + delta >= danceLoopEnd) {
+        dance.time -= danceLoopEnd - danceLoopStart;
+      }
+    }
+    for (const mixer of Object.values(mixers)) {
+      mixer.update(delta);
+    }
   }
-}
   updateRobotLight();
   updateGreenAreaLight();
 
@@ -759,6 +844,7 @@ function animate() {
   updateEyeGlow(models.robot, reaction, pulse);
 
   renderer.render(scene, camera);
+  updateDialoguePosition();
 }
 
 // ========================================

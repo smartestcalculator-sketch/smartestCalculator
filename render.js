@@ -225,6 +225,48 @@ function makeStandard(source, config) {
   return material;
 }
 
+const cylinderOrange = "#E78703";
+const cylinderBlue = "#0096E7";
+
+function makeCylinderOrangeLight(source) {
+  const color = cylinderOrange;
+  const material = makeStandard(source, {
+    color,
+    metalness: 0,
+    roughness: 0.5,
+    emissive: color,
+    emissiveIntensity: 1.6,
+  });
+
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <emissivemap_fragment>",
+      `
+      #include <emissivemap_fragment>
+      float facing = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+      float edge = pow(1.0 - facing, 3.0);
+      totalEmissiveRadiance += emissive * edge * 1.4;
+      `,
+    );
+  };
+  material.customProgramCacheKey = () => "cylinder-orange-edge-glow";
+  material.userData.cylinderLight = true;
+  return material;
+}
+
+export function updateCylinderLight(model, blue) {
+  const color = blue ? cylinderBlue : cylinderOrange;
+  model?.traverse((mesh) => {
+    if (!mesh.isMesh) return;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      if (!material?.userData.cylinderLight) continue;
+      material.color.set(color);
+      material.emissive.set(color);
+    }
+  });
+}
+
 const NOISE_GLSL = `
   float hash31(vec3 p) {
     p = fract(p * 0.1031);
@@ -1045,6 +1087,7 @@ export function setupMaterials(model) {
     model.name === "robot" ||
     model.name === "container" ||
     model.name === "brain" ||
+    model.name === "cylinder" ||
     model.name === "background";
 
   if (!supported) return;
@@ -1094,6 +1137,15 @@ if (
 if (model.name === "brain") {
   return makeBrain(source);
 }
+
+      if (model.name === "cylinder") {
+        const cylinderMaterial = name.toLowerCase();
+        if (cylinderMaterial === "brain") return makeBrain(source);
+        if (cylinderMaterial === "orangelight" || cylinderMaterial === "oranglight") {
+          return makeCylinderOrangeLight(source);
+        }
+        return source;
+      }
 
       console.log("[Material]", model.name, mesh.name, source.name);
 

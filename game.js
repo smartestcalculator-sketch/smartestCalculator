@@ -1,14 +1,13 @@
 "use strict";
 // 可調整設定：每題秒數、結局門檻、題庫。
 const CONFIG = {
-  seconds: 10,
+  seconds: 20,
   retakeSeconds: 60,
   passRate: 0.7,
-  readingPreviewMs: 1500,
   readingCharacterMs: 140,
-  readingEmphasisMs: 600,
+  readingCuePauseMs: 1500,
   readingHoldMs: 1200,
-  reactionMs: 2000,
+  dialogueMs: 3000,
   gradingMs: 3200,
 };
 const QUESTIONS = [
@@ -36,6 +35,7 @@ let state = "welcome",
   deadline = 0,
   frame = 0,
   transition = 0,
+  dialogueTimeout = 0,
   impatient = false,
   takingRetake = false,
   soundOn = true,
@@ -44,7 +44,20 @@ let state = "welcome",
   audio,
   gameAudioOutput,
   masterVolume;
+// 對話更新時重新計時，避免上一句的計時器清掉新台詞。
+function speak(text) {
+  clearTimeout(dialogueTimeout);
+  const dialogue = $("dialogue");
+  dialogue.textContent = text;
+  if (text) {
+    dialogueTimeout = setTimeout(() => {
+      dialogue.textContent = "";
+    }, CONFIG.dialogueMs);
+  }
+}
+
 function show(id) {
+  if (id !== "game") speak("");
   for (const name of ["welcome", "game", "grading", "retake", "ending"])
     $(name).hidden = name !== id;
   document.body.classList.remove("danger");
@@ -107,11 +120,17 @@ function start() {
   next();
 }
 function setPhase(phase) {
+  if (document.body.classList.contains("thought-jumping")) {
+    document.body.classList.remove("thought-jumping");
+    resumeDistractionVisuals();
+  }
+  $("thought").hidden = phase !== "answering";
   // 補考讀題結束後才顯示圖片與標語。
   $("retake-art").hidden = !takingRetake || phase !== "answering";
   if (phase !== "answering") {
     cancelPendingAnswerDistraction();
     countdownEffect.reset();
+    errorSignal.reset();
   }
   state = phase;
   document.body.dataset.phase = phase;
@@ -123,6 +142,22 @@ function setAnswerEnabled(enabled) {
   $("calculator-toggle").hidden = !enabled;
   if (!enabled) setCalculatorOpen(false);
 }
+
+// 小羅不耐煩時優先顯示水滴，否則依答案欄是否含有數字切換。
+function updateThought() {
+  if (document.body.classList.contains("thought-jumping")) return;
+  const thought = $("thought");
+  const number = state === "reading" || state === "answering" ? activeDistractionNumber() : undefined;
+  thought.hidden = state !== "answering" && number === undefined;
+  if (number !== undefined) {
+    $("insight-number").textContent = number;
+    thought.dataset.mode = "insight";
+    return;
+  }
+  thought.dataset.mode = impatient ? "impatient" :
+    /[0-9]/.test($("answer").value) ? "typing" : "thinking";
+}
+window.addEventListener("distraction:change", updateThought);
 
 function next() {
   document.body.classList.remove("danger");
@@ -137,8 +172,8 @@ function next() {
     takingRetake ? "01 / 01" : `${String(index + 1).padStart(2, "0")} / ${QUESTIONS.length}`;
   $("time").textContent = "—";
   $("timer-bar").style.width = "100%";
-  $("dialogue").textContent = takingRetake ? "這是你最後一次機會。先讀題。" :
-    index ? "下一題。先讀題。" : "快點，幫我把作業寫完。先讀題。";
+  speak(takingRetake ? "這是你最後一次機會。先讀題。" :
+    index ? "下一題。先讀題。" : "快點，幫我把作業寫完。先讀題。");
   $("mood").textContent = "小羅：正在出題";
 
   const question = $("question");
@@ -148,6 +183,7 @@ function next() {
   const characters = Array.from(text, (character) => {
     const span = document.createElement("span");
     span.textContent = character;
+    span.classList.add("question-character");
     span.setAttribute("aria-hidden", "true");
     return span;
   });
@@ -158,46 +194,60 @@ function next() {
     const start = end - number.length;
     const group = document.createElement("span");
     group.classList.add("question-number");
+    cueGroups.set(end, group);
     group.replaceChildren(...characters.slice(start, end));
     content.push(...characters.slice(cursor, start), group);
-    cueGroups.set(end, group);
     cursor = end;
   }
   question.replaceChildren(...content, ...characters.slice(cursor));
 
   let read = 0;
-  function highlightNext() {
+  function revealNext() {
     characters[read++].classList.add("read-character");
-    const cue = cueGroups.get(read);
-    if (cue) {
+    const number = distractionCues.get(read);
+    // 完整顯示觸發數字後先停頓；67 保留原本事件，但照常逐字顯示。
+    if (number && number !== "67") {
+      const cue = cueGroups.get(read);
       cue.classList.add("question-number-emphasis");
+      // 思考框在停頓期間完成跳躍，結束後播放事件並繼續出題。
+      const thought = $("thought");
+      $("insight-number").textContent = number;
+      thought.style.setProperty("--thought-jump-duration", `${CONFIG.readingCuePauseMs}ms`);
+      thought.dataset.mode = "insight";
+      thought.hidden = false;
+      document.body.classList.add("thought-jumping");
+      pauseDistractionVisuals();
       transition = setTimeout(() => {
-        showDistraction(distractionCues.get(read));
-        continueReading();
-      }, CONFIG.readingEmphasisMs);
+        cue.classList.remove("question-number-emphasis");
+        document.body.classList.remove("thought-jumping");
+        resumeDistractionVisuals();
+        showDistraction(number);
+        updateThought();
+        if (read < characters.length) revealNext();
+        else continueReading();
+      }, CONFIG.readingCuePauseMs);
       return;
     }
+    if (number) showDistraction(number);
     continueReading();
   }
 
   function continueReading() {
     transition = setTimeout(
-      read < characters.length ? highlightNext : beginAnswer,
+      read < characters.length ? revealNext : beginAnswer,
       read < characters.length ? CONFIG.readingCharacterMs : CONFIG.readingHoldMs,
     );
   }
 
-  transition = setTimeout(
-    highlightNext,
-    distractionCues.size ? CONFIG.readingPreviewMs : CONFIG.readingCharacterMs,
-  );
+  revealNext();
 }
 
 function beginAnswer() {
   setPhase("answering");
+  updateThought();
   setAnswerEnabled(true);
   $("mood").textContent = "小羅：等待運算";
-  $("dialogue").textContent = "開始計算！";
+  speak("開始計算！");
   deadline = performance.now() + (takingRetake ? CONFIG.retakeSeconds : CONFIG.seconds) * 1000;
   $("answer").focus();
   tick();
@@ -207,13 +257,15 @@ function tick() {
   const remaining = Math.max(0, (deadline - performance.now()) / 1000);
   const seconds = takingRetake ? CONFIG.retakeSeconds : CONFIG.seconds;
   replayQuestionDistractions(seconds - remaining, remaining);
-  $("time").textContent = `${remaining.toFixed(1)} 秒`;
+  // 剩餘時間大於零時，避免四捨五入提前顯示 0.0。
+  $("time").textContent = `${(Math.ceil(remaining * 10) / 10).toFixed(1)} 秒`;
   $("timer-bar").style.width = `${(remaining / seconds) * 100}%`;
   if (remaining <= 7 && !impatient) {
     impatient = true;
+    updateThought();
     reaction("angry");
     $("mood").textContent = "小羅：開始不耐煩";
-    $("dialogue").textContent = "……你到底算好了沒有？";
+    speak("……你到底算好了沒有？");
     document.body.classList.add("danger");
     tone(90, 0.3);
   }
@@ -222,6 +274,7 @@ function tick() {
     return;
   }
   countdownEffect.update(remaining, audio, soundOn ? gameAudioOutput : null, visualEffectStrength);
+  if (error404Triggered) errorSignal.update(remaining, visualEffectStrength);
   frame = requestAnimationFrame(tick);
 }
 function parseAnswer(raw) {
@@ -246,8 +299,12 @@ function finishAnswer(timeout = false) {
     $("answer-warning").textContent = "請輸入數字，或像 1/2 這樣的分數。";
     return;
   }
-  if (!timeout && !takingRetake) showAnswerDistractions(raw);
   setPhase("reaction");
+  resetDistractions();
+  if (timeout) {
+    $("time").textContent = "0.0 秒";
+    $("timer-bar").style.width = "0%";
+  }
   cancelAnimationFrame(frame);
   setAnswerEnabled(false);
   document.body.classList.remove("danger");
@@ -261,17 +318,17 @@ function finishAnswer(timeout = false) {
   results.push({ raw: timeout ? "逾時未作答" : raw, correct, timeout });
   if (timeout) {
     reaction("timeout");
-    $("dialogue").textContent = "太慢了！連這個也要想這麼久？我自己填！";
+    speak("太慢了！連這個也要想這麼久？我自己填！");
     $("mood").textContent = "小羅：生氣";
     tone(65, 0.5);
   } else if (correct) {
     reaction("idle", "correct");
-    $("dialogue").textContent = "……";
+    speak("……");
     $("mood").textContent = "小羅：繼續抄寫";
     tone(300);
   } else {
     reaction("wrong");
-    $("dialogue").textContent = "嗯？……是這樣算的嗎？算了，下一題。";
+    speak("嗯？……是這樣算的嗎？算了，下一題。");
     $("mood").textContent = "小羅：摸頭，感到疑惑";
     tone(155, 0.25);
   }
@@ -279,7 +336,7 @@ function finishAnswer(timeout = false) {
     index++;
     if (index >= QUESTIONS.length) grade();
     else next();
-  }, Math.max(CONFIG.reactionMs, Math.ceil(remainingDistractionMs())));
+  }, CONFIG.dialogueMs);
 }
 function grade(retakeResult) {
   muteDistractionSounds();
@@ -361,6 +418,7 @@ $("answer-form").onsubmit = (e) => {
 };
 $("answer").oninput = (event) => {
   if (event.isComposing || state !== "answering") return;
+  updateThought();
   const value = $("answer").value;
   if (!takingRetake) queueAnswerDistractions(value);
   const unexpectedCharacters = /[^0-9+−.\s/／-]/.test(value);
