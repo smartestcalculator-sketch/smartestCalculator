@@ -1,7 +1,7 @@
 "use strict";
 // 可調整設定：每題秒數、結局門檻、題庫。
 const CONFIG = {
-  seconds: 20,
+  seconds: 10,
   retakeSeconds: 60,
   passRate: 0.7,
   readingPreviewMs: 1500,
