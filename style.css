@@ -53,6 +53,21 @@ button:disabled {
   z-index: -3;
   image-rendering: pixelated;
 }
+.error-filter {
+  position: absolute;
+}
+#error-noise:not([hidden]) {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 8;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+body.error-rgb #scene {
+  filter: url("#error-rgb");
+}
 .crt {
   --crt-dot-pitch: 5px;
   z-index: -1;
@@ -165,7 +180,7 @@ main {
   padding: 25px 8vw 45px;
 }
 main:has(#game:not([hidden])) {
-  padding-bottom: 15px;
+  padding-bottom: 5px;
 }
 .panel {
   max-width: 560px;
@@ -245,20 +260,130 @@ section[hidden] {
   display: none;
 }
 #dialogue {
-  align-self: center;
+  border-radius: 25%;
+   align-self: center ;
   margin: 24px 0;
   padding: 14px 24px;
-  background: #020a05cc;
+  background: #000000cc;
   border: 1px solid #386f40;
   font-size: 16px;
-  max-width: 90%;
+  line-height: 1.5;
+  pointer-events: none;
+  opacity: 0.7;
+}
+#dialogue:empty {
+  opacity: 0;
+}
+#thought {
+  
+ position: fixed;
+  z-index: 10;
+  top: clamp(200px, 30vh, 44vh);
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  min-width: 160px;
+  padding: 16px 40px 16px 16px;
+  background: url("./img/thinkingDialogue.svg") center / 100% 100% no-repeat;
   text-align: center;
+  line-height: 1.25;
+  pointer-events: none;
+}
+body[data-phase="answering"] #thought:not([hidden]) {
+  display: block;
+  animation: thought-appear 180ms ease-out both;
+}
+body[data-phase="reading"] #thought[data-mode="insight"]:not([hidden]) {
+  display: block;
+}
+#thought[data-mode="insight"] {
+  color: var(--red);
+}
+body.thought-jumping #thought[data-mode="insight"]:not([hidden]) {
+  animation: thought-jump var(--thought-jump-duration) ease-in-out both;
+}
+#brain-surprise {
+  display: none;
+  position: fixed;
+  top: 34%;
+  left: 88%;
+  z-index: 11;
+  pointer-events: none;
+  transform: translate(-50%, -70%) rotate(12deg);
+  color: var(--red);
+  font-size: clamp(28px, 6vw, 64px);
+  font-weight: bold;
+  text-shadow: 0 0 12px currentColor;
+  opacity: var(--effect-strength, 1);
+}
+.thought-jumping #brain-surprise {
+  display: block;
+}
+#brain-surprise::before {
+  content: "";
+  position: absolute;
+  inset: 5% 85% 5% auto;
+  width: 1em;
+  background: repeating-linear-gradient(0deg, transparent 0 26%, currentColor 27% 30%, transparent 31% 33%);
+  clip-path: polygon(0 5%, 100% 38%, 100% 72%, 0 98%, 40% 54%);
+  transform: rotate(-22deg);
+}
+@keyframes thought-jump {
+  0% {
+    color: var(--green);
+    transform: translate(-50%, -50%) scale(1);
+  }
+  22% {
+    color: var(--red);
+    transform: translate(-50%, -50%) scale(1.4);
+  }
+  38% { transform: translate(-50%, -50%) scale(1.55, 1.15); }
+  54% { transform: translate(-50%, calc(-50% - 36px)) scale(1.12, 1.6); }
+  65% { transform: translate(-50%, calc(-50% - 43px)) scale(1.24, 1.4); }
+  82% { transform: translate(-50%, -50%) scale(1.22, 0.88); }
+  92% { transform: translate(-50%, -50%) scale(0.98, 1.05); }
+  100% { transform: translate(-50%, -50%) scale(1); }
+}
+html:has(body.thought-jumping),
+body.thought-jumping,
+body.thought-jumping :not(#thought),
+body.thought-jumping::before,
+body.thought-jumping::after,
+body.thought-jumping *::before,
+body.thought-jumping *::after {
+  animation-play-state: paused;
+}
+@keyframes thought-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+#thought > span {
+  display: none;
+}
+#thought[data-mode="thinking"] [data-thought="thinking"],
+#thought[data-mode="typing"] [data-thought="typing"] {
+  display: inline-block;
+  animation: reveal-thought 700ms steps(var(--thought-characters)) both;
+}
+#thought [data-thought="thinking"] {
+  --thought-characters: 11;
+}
+#thought [data-thought="typing"] {
+  --thought-characters: 9;
+}
+#thought[data-mode="impatient"] [data-thought="impatient"],
+#thought[data-mode="insight"] [data-thought="insight"] {
+  display: inline-block;
+}
+@keyframes reveal-thought {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
 }
 .console {
-  width: min(800px, 100%);
+  width: min(660px, 100%);
   align-self: center;
   margin-top: auto;
-  padding: 22px 28px;
+  padding: 12px clamp(14px, 3vw, 24px);
   border: 1px solid #7acf6b;
   background: #020c087f;
   box-shadow:
@@ -270,6 +395,10 @@ h2 {
   font-size: clamp(22px, 3vw, 38px);
   line-height: 1.5;
   margin: 10px 0 20px;
+}
+#question {
+  margin: 4px 0 12px;
+  color: #a8ff8a;
 }
 #retake-art:not([hidden]) {
   display: flex;
@@ -289,14 +418,14 @@ h2 {
 }
 #question .question-number {
   display: inline-block;
-  transition: transform 180ms ease-out;
+  transition: color 180ms ease, scale 180ms ease;
 }
 #question .question-number-emphasis {
-  transform: scale(1.45);
-  text-shadow: 0 0 12px #ff705c80;
-}
-#question .read-character {
   color: var(--red);
+  scale: calc(1 + 0.4 * var(--effect-strength, 1));
+}
+#question .question-character:not(.read-character) {
+  visibility: hidden;
 }
 form {
   background: #03110c66;
@@ -317,6 +446,9 @@ input {
 form button {
   border: 0;
   border-left: 1px solid #426e3c;
+}
+#answer-form :is(input, button):focus-visible {
+  outline-offset: -4px;
 }
 form button:not(:hover) {
   background: #09150e80;
@@ -413,9 +545,6 @@ li {
   }
   .hud {
     font-size: 10px;
-  }
-  .console {
-    padding: 16px;
   }
   #dialogue {
     font-size: 14px;
@@ -520,6 +649,9 @@ li {
   pointer-events: none;
   overflow: hidden;
 }
+#distractions:has(.distraction-404-popups) {
+  z-index: 7;
+}
 #answer-form,
 #calculator-toggle {
   position: relative;
@@ -535,6 +667,7 @@ body:has(.distraction) #answer-form {
 .distraction img {
   display: block;
   width: 100%;
+  opacity: calc(0.25 + 0.75 * var(--effect-strength, 1));
 }
 .distraction img[hidden] {
   display: none;
@@ -547,6 +680,49 @@ body:has(.distraction) #answer-form {
 .distraction-404 img {
   height: 100%;
   object-fit: cover;
+}
+body:has(.distraction-404, .distraction-404-popups) #thought {
+  z-index: 3;
+}
+.distraction-404-popups {
+  inset: 0;
+  opacity: 1;
+}
+.distraction-404-popup {
+  position: absolute;
+  pointer-events: auto;
+  top: calc(25% + var(--popup-y) * clamp(12px, 4.5vh, 34px));
+  left: calc(18% + var(--popup-x) * clamp(10px, 4vw, 32px));
+  width: clamp(130px, 40vw, 360px);
+  border: 2px solid #a8ff8a;
+  background: #06150e;
+  box-shadow: 0 0 16px #a8ff8a55;
+}
+.distraction-404-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-left: 8px;
+  color: #a8ff8a;
+  font-size: 12px;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.distraction-404-title:active {
+  cursor: grabbing;
+}
+.distraction-404-title button {
+  pointer-events: auto;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  font-size: 20px;
+}
+.distraction-404-popup img {
+  opacity: calc(0.25 + 0.75 * var(--effect-strength, 1));
 }
 .distraction-67 {
   top: 50%;
