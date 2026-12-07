@@ -98,3 +98,66 @@ const countdownEffect = (() => {
 
   return { update, reset, stopSound };
 })();
+
+const errorSignal = (() => {
+  const canvas = document.getElementById("error-noise");
+  const context = canvas.getContext("2d", { alpha: false });
+  const pixels = context?.createImageData(canvas.width, canvas.height);
+  const red = document.getElementById("error-red-offset");
+  const blue = document.getElementById("error-blue-offset");
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  let nextFrame = 0;
+
+  function drawNoise() {
+    // 每幀重新產生灰階雜點，並隨機改變橫條的位置、厚度和亮度。
+    const rows = new Float32Array(canvas.height);
+    for (let band = 0; band < 6; band++) {
+      const start = Math.floor(Math.random() * canvas.height);
+      const end = Math.min(canvas.height, start + 1 + Math.floor(Math.random() * 12));
+      rows.fill((Math.random() - 0.4) * 140, start, end);
+    }
+    const data = pixels.data;
+    for (let y = 0, i = 0; y < canvas.height; y++) {
+      for (let x = 0; x < canvas.width; x++, i += 4) {
+        const gray = Math.random() * 255 + rows[y];
+        data[i] = data[i + 1] = data[i + 2] = gray;
+        data[i + 3] = 255;
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+  }
+
+  function reset() {
+    canvas.hidden = true;
+    document.body.classList.remove("error-rgb");
+    nextFrame = 0;
+  }
+
+  function update(remaining, strength) {
+    const final = remaining > 0 && remaining <= 5;
+    const burst = [15, 9].some((second) => remaining <= second && remaining > second - 0.75);
+    if ((!final && !burst) || strength <= 0) {
+      reset();
+      return;
+    }
+
+    const pressure = final ? 1 - remaining / 5 : 0;
+    if (pixels) {
+      const now = performance.now();
+      if (canvas.hidden || (!reducedMotion.matches && now >= nextFrame)) {
+        drawNoise();
+        nextFrame = now + 80;
+      }
+      canvas.hidden = false;
+      canvas.style.opacity = (final ? 0.16 + 0.32 * pressure : 0.26) * strength;
+    }
+    document.body.classList.toggle("error-rgb", final);
+    if (final) {
+      const offset = (1 + 9 * pressure) * strength;
+      red.setAttribute("dx", offset);
+      blue.setAttribute("dx", -offset);
+    }
+  }
+
+  return { update, reset };
+})();
