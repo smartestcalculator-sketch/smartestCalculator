@@ -9,16 +9,39 @@
   </head>
   <body>
     <canvas id="scene" aria-hidden="true"></canvas>
-    <canvas id="error-noise" width="256" height="144" aria-hidden="true" hidden></canvas>
+    <canvas
+      id="error-noise"
+      width="256"
+      height="144"
+      aria-hidden="true"
+      hidden
+    ></canvas>
     <svg class="error-filter" width="0" height="0" aria-hidden="true">
-      <filter id="error-rgb" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">
-        <feColorMatrix in="SourceGraphic" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/>
-        <feOffset id="error-red-offset" result="red"/>
-        <feColorMatrix in="SourceGraphic" result="green" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0"/>
-        <feColorMatrix in="SourceGraphic" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"/>
-        <feOffset id="error-blue-offset" result="blue"/>
-        <feBlend in="red" in2="green" mode="screen" result="red-green"/>
-        <feBlend in="red-green" in2="blue" mode="screen"/>
+      <filter
+        id="error-rgb"
+        x="-5%"
+        y="-5%"
+        width="110%"
+        height="110%"
+        color-interpolation-filters="sRGB"
+      >
+        <feColorMatrix
+          in="SourceGraphic"
+          values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"
+        />
+        <feOffset id="error-red-offset" result="red" />
+        <feColorMatrix
+          in="SourceGraphic"
+          result="green"
+          values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0"
+        />
+        <feColorMatrix
+          in="SourceGraphic"
+          values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"
+        />
+        <feOffset id="error-blue-offset" result="blue" />
+        <feBlend in="red" in2="green" mode="screen" result="red-green" />
+        <feBlend in="red-green" in2="blue" mode="screen" />
       </filter>
     </svg>
     <div id="brain-surprise" aria-hidden="true">!</div>
@@ -110,11 +133,14 @@
         <button id="start" class="primary" type="button">開始遊戲 ↵</button>
         <p id="load-status" class="sr-only" role="status">模型讀取中…</p>
       </section>
+      <p id="mood" role="status">小羅：等待運算</p>
       <section id="game" hidden>
         <div class="hud">
-          <span><span id="progress-label">HOMEWORK</span> <b id="progress">01 / 10</b></span
-          ><span id="mood">小羅：等待運算</span
-          ><span>剩餘 <b id="time">10.0 秒</b></span>
+          <span
+            ><span id="progress-label">HOMEWORK</span>
+            <b id="progress">01 / 10</b></span
+          >
+          <span>剩餘 <b id="time">10.0 秒</b></span>
         </div>
         <div class="timer"><i id="timer-bar"></i></div>
         <div id="dialogue" role="status"></div>
@@ -126,6 +152,8 @@
         </div>
         <div class="console">
           <h2 id="question"></h2>
+          <img id="english-image" alt="單字提示圖片" hidden />
+          <div id="english-options" role="group" aria-labelledby="question" hidden></div>
           <figure id="retake-art" hidden>
             <img src="微積分.png" alt="微積分插圖" />
             <figcaption>這就是很簡單的微積分啊</figcaption>
@@ -182,7 +210,9 @@
         <h2>你笨死了。</h2>
         <p>但如果你願意，我可以再給你一次機會。</p>
         <p class="fine">限時 60 秒。</p>
-        <button id="start-retake" class="primary" type="button">開始補考</button>
+        <button id="start-retake" class="primary" type="button">
+          開始補考
+        </button>
       </section>
       <section id="ending" class="panel" hidden>
         <p class="eyebrow" id="ending-tag"></p>
@@ -195,7 +225,13 @@
         </details>
         <button id="restart" class="primary">重新啟動</button>
       </section>
+      <section id="english-complete" class="panel" hidden>
+        <h2>英文作業已完成。</h2>
+      </section>
     </main>
+    <section id="christmas" aria-label="聖誕樹" hidden>
+      <iframe id="christmas-tree" title="ASCII 旋轉聖誕樹"></iframe>
+    </section>
     <footer>
       <span>HUMANWARE™ / OBSOLETE TECHNOLOGY</span
       ><span id="system">SYSTEM READY</span>

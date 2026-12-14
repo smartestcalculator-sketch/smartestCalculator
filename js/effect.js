@@ -18,75 +18,38 @@ const countdownEffect = (() => {
   const body = document.body;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const duration = 3;
-  let lastBeat = -1;
-  let heartbeat;
-
-  function stopSound() {
-    if (!heartbeat) return;
-    heartbeat.stop();
-    heartbeat = null;
-  }
-
-  function playHeartbeat(audio, output, pressure, remaining) {
-    if (!output || audio.state !== "running") return;
-    const now = audio.currentTime;
-    const beatDuration = Math.min(remaining, 0.24);
-    const end = now + beatDuration;
-    const oscillator = audio.createOscillator();
-    const gain = audio.createGain();
-    const volume = 0.28 + 0.12 * pressure;
-
-    // 同一個低頻音源做出心跳的兩下重音，第二下較輕。
-    oscillator.type = "sine";
-    oscillator.frequency.setValueAtTime(74, now);
-    oscillator.frequency.exponentialRampToValueAtTime(42, end);
-    gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(volume, now + beatDuration * 0.08);
-    gain.gain.linearRampToValueAtTime(0, now + beatDuration * 0.38);
-    gain.gain.linearRampToValueAtTime(volume * 0.65, now + beatDuration * 0.54);
-    gain.gain.linearRampToValueAtTime(0, end);
-    oscillator.connect(gain).connect(output);
-    oscillator.onended = () => {
-      oscillator.disconnect();
-      gain.disconnect();
-      if (heartbeat === oscillator) heartbeat = null;
-    };
-    heartbeat = oscillator;
-    oscillator.start(now);
-    oscillator.stop(end);
-  }
+  const soundStart = 6;
+  let countdownStarted = false;
 
   function reset() {
-    stopSound();
-    lastBeat = -1;
+    stopGameSound("countdown");
+    countdownStarted = false;
     body.classList.remove("countdown-pressure");
     body.style.removeProperty("--countdown-shade");
     body.style.removeProperty("--countdown-scale");
     body.style.removeProperty("--countdown-tilt");
   }
 
-  function update(remaining, audio, output, visualEffectStrength) {
+  function update(remaining, visualEffectStrength) {
     if (remaining <= 0) {
       reset();
       return;
+    }
+    // 音檔從剩六秒開始播放，畫面仍在最後三秒加強。
+    if (!countdownStarted && remaining <= soundStart) {
+      countdownStarted = true;
+      playGameSound("countdown");
     }
     if (remaining > duration) return;
 
     const elapsed = duration - remaining;
     const progress = elapsed / duration;
     const pressure = progress * progress * (3 - 2 * progress);
-    // 由剩餘時間直接計算心跳相位，畫面與聲音共用節拍。
     const cycle = elapsed * (1.15 + 0.65 * progress);
-    const beat = Math.floor(cycle);
-    const phase = cycle - beat;
+    const phase = cycle % 1;
     const angle = 2 * Math.PI * phase;
     const pulse = ((1 + Math.cos(angle)) / 2) ** 10 +
       0.45 * ((1 + Math.cos(angle - Math.PI / 2)) / 2) ** 18;
-
-    if (beat !== lastBeat) {
-      lastBeat = beat;
-      playHeartbeat(audio, output, pressure, remaining);
-    }
 
     const visualPressure = pressure * visualEffectStrength;
     const zoom = visualPressure * (0.056 + 0.022 * pulse);
@@ -96,7 +59,7 @@ const countdownEffect = (() => {
     body.style.setProperty("--countdown-tilt", `${reducedMotion.matches ? 0 : -3 * visualPressure}deg`);
   }
 
-  return { update, reset, stopSound };
+  return { update, reset };
 })();
 
 const errorSignal = (() => {

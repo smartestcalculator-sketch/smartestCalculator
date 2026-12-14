@@ -30,8 +30,14 @@ const distractionAssets = new Map([
 const distractionLayer = document.getElementById("distractions");
 const activeDistractions = new Map();
 let distractionVisualsPausedAt = null;
-const distractionSounds = new Map();
-const playingDistractionSounds = new Map();
+const soundFiles = new Map([
+  ...Array.from(distractionAssets, ([number, { sound }]) => [number, sound]),
+  ["click", "clickSound.mp3"],
+  ["countdown", "countdownSound.mp3"],
+  ["christmas", "merrryChristmas.mp3"],
+]);
+const soundRecordings = new Map();
+const playingSounds = new Map();
 const shownAnswerDistractions = new Set();
 let pendingAnswerDistraction;
 let questionReplays = [];
@@ -44,7 +50,7 @@ for (const { images } of distractionAssets.values()) {
   }
 }
 
-function measureDistractionGain(buffer) {
+function measureRecordingGain(buffer) {
   // 用最響的 200 毫秒估算音量，避免片頭或片尾的靜音把整段音效推得太大。
   const windowSize = Math.round(buffer.sampleRate * 0.2);
   const windowEnergy = new Float64Array(Math.ceil(buffer.length / windowSize));
@@ -66,36 +72,43 @@ function measureDistractionGain(buffer) {
   return Math.min(4, 0.2 / loudestRms, 0.85 / peak);
 }
 
-function prepareDistractionSounds(context) {
-  for (const [number, { sound }] of distractionAssets) {
-    if (distractionSounds.has(number)) continue;
+function prepareGameSounds(context) {
+  if (location.protocol === "file:") return;
+  for (const [key, sound] of soundFiles) {
+    if (soundRecordings.has(key)) continue;
     const recording = fetch(sound)
       .then((response) => response.ok ? response.arrayBuffer() : null)
       .then((data) => data && context.decodeAudioData(data))
-      .then((buffer) => buffer && { buffer, volume: measureDistractionGain(buffer) })
+      .then((buffer) => buffer && { buffer, volume: measureRecordingGain(buffer) })
       .catch(() => null);
-    distractionSounds.set(number, recording);
+    soundRecordings.set(key, recording);
   }
 }
 
-function playDistractionSound(number) {
+function stopGameSound(key) {
+  const playback = playingSounds.get(key);
+  playingSounds.delete(key);
+  playback?.stop?.();
+}
+
+function playGameSound(key) {
   if (!soundOn) return;
-  playingDistractionSounds.get(number)?.stop?.();
+  stopGameSound(key);
   const playback = {};
-  playingDistractionSounds.set(number, playback);
+  playingSounds.set(key, playback);
 
   const clearPlayback = () => {
-    if (playingDistractionSounds.get(number) === playback) {
-      playingDistractionSounds.delete(number);
+    if (playingSounds.get(key) === playback) {
+      playingSounds.delete(key);
     }
   };
 
   async function startPlayback() {
-    const recording = await distractionSounds.get(number);
-    if (playingDistractionSounds.get(number) !== playback) return;
+    const recording = await soundRecordings.get(key);
+    if (playingSounds.get(key) !== playback) return;
     if (!recording || !gameAudioOutput) {
       // 直接開啟 HTML 或解碼失敗時，仍可用瀏覽器的播放器讀同一個 MP3。
-      const player = new Audio(distractionAssets.get(number).sound);
+      const player = new Audio(soundFiles.get(key));
       player.volume = soundVolume;
       player.onended = clearPlayback;
       player.onerror = clearPlayback;
@@ -117,13 +130,12 @@ function playDistractionSound(number) {
   startPlayback().catch(clearPlayback);
 }
 
-function setDistractionVolume(volume) {
-  for (const playback of playingDistractionSounds.values()) playback.setVolume?.(volume);
+function setGameSoundVolume(volume) {
+  for (const playback of playingSounds.values()) playback.setVolume?.(volume);
 }
 
 function muteDistractionSounds() {
-  for (const playback of playingDistractionSounds.values()) playback.stop?.();
-  playingDistractionSounds.clear();
+  for (const number of distractionAssets.keys()) stopGameSound(number);
 }
 
 function scheduleDistractionVisual(timers, timer) {
@@ -158,7 +170,7 @@ function showDistraction(number) {
   if (!effect) return;
   if (number === "404") error404Triggered = true;
   // 音效的重播不受圖片是否還在畫面上影響。
-  playDistractionSound(number);
+  playGameSound(number);
   const existing = activeDistractions.get(number);
   if (existing) {
     activeDistractions.delete(number);
@@ -295,9 +307,7 @@ function show404Popups() {
       if (group.childElementCount || timers.size) return;
       group.remove();
       activeDistractions.delete(key);
-      const playback = playingDistractionSounds.get("404");
-      playingDistractionSounds.delete("404");
-      playback?.stop?.();
+      stopGameSound("404");
       window.dispatchEvent(new Event("distraction:change"));
     });
     const image = document.createElement("img");
@@ -315,7 +325,7 @@ function show404Popups() {
     }
   }
   distractionLayer.append(group);
-  playDistractionSound("404");
+  playGameSound("404");
   window.dispatchEvent(new Event("distraction:change"));
 }
 

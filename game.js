@@ -9,6 +9,7 @@ const CONFIG = {
   readingHoldMs: 1200,
   dialogueMs: 3000,
   gradingMs: 3200,
+  soundBoost: 3.5,
 };
 const QUESTIONS = [
   { text: "18 + 24 ÷ 4 = ?", answer: 24, explain: "18 + 6 = 24。" },
@@ -29,6 +30,15 @@ const RETAKE_QUESTION = {
   explain: "設 t = −ln x，原式化為 ∫₀^∞ t⁴e⁻⁵ᵗ dt。分部積分四次得 4! / 5⁵ = 24/3125。",
 };
 const $ = (id) => document.getElementById(id);
+const ENGLISH_QUESTIONS = [
+  { image: "lay.webp", word: "__y", answer: "la" },
+  { image: "beach", word: "b__ch", answer: "ea" },
+  { image: "apple.webp", word: "___le", answer: "app" },
+  { image: "singer.webp", word: "___ger", answer: "sin" },
+  { choices: ["marry christmas", "merry christmas"], answer: "merry christmas" },
+];
+let englishIndex = 0;
+let takingEnglish = false;
 let state = "welcome",
   index = 0,
   results = [],
@@ -45,9 +55,8 @@ let state = "welcome",
   gameAudioOutput,
   masterVolume;
 // 對話更新時重新計時，避免上一句的計時器清掉新台詞。
-function speak(text) {
+function speak(text, dialogue = $("dialogue")) {
   clearTimeout(dialogueTimeout);
-  const dialogue = $("dialogue");
   dialogue.textContent = text;
   if (text) {
     dialogueTimeout = setTimeout(() => {
@@ -58,7 +67,7 @@ function speak(text) {
 
 function show(id) {
   if (id !== "game") speak("");
-  for (const name of ["welcome", "game", "grading", "retake", "ending"])
+  for (const name of ["welcome", "game", "grading", "retake", "ending", "english-complete", "christmas"])
     $(name).hidden = name !== id;
   document.body.classList.remove("danger");
 }
@@ -69,31 +78,32 @@ function enableGameAudio() {
     if (!gameAudioOutput) {
       // 多個聲音同時播放時，壓低疊加的音量峰值。
       const compressor = audio.createDynamicsCompressor();
-      compressor.threshold.value = -6;
+      compressor.threshold.value = -3;
       compressor.knee.value = 0;
       compressor.ratio.value = 20;
       compressor.attack.value = 0.003;
       masterVolume = audio.createGain();
-      masterVolume.gain.value = soundVolume;
-      compressor.connect(masterVolume).connect(audio.destination);
-      gameAudioOutput = compressor;
+      masterVolume.gain.value = soundVolume * CONFIG.soundBoost;
+      masterVolume.connect(compressor).connect(audio.destination);
+      gameAudioOutput = masterVolume;
     }
     audio.resume().catch(() => {});
-    prepareDistractionSounds(audio);
+    prepareGameSounds(audio);
   } catch {}
 }
-function tone(freq = 220, duration = 0.12) {
+function tone(freq = 220, duration = 0.12, delay = 0) {
   if (!soundOn || !gameAudioOutput) return;
   try {
     const osc = audio.createOscillator(),
       gain = audio.createGain();
+    const start = audio.currentTime + delay;
     osc.type = "triangle";
     osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0.38, audio.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.006, audio.currentTime + duration);
+    gain.gain.setValueAtTime(0.38, start);
+    gain.gain.exponentialRampToValueAtTime(0.006, start + duration);
     osc.connect(gain).connect(gameAudioOutput);
-    osc.start();
-    osc.stop(audio.currentTime + duration);
+    osc.start(start);
+    osc.stop(start + duration);
   } catch {}
 }
 function reaction(kind, animationKind = kind) {
@@ -113,10 +123,11 @@ function start() {
   index = 0;
   results = [];
   takingRetake = false;
+  takingEnglish = false;
   $("system").textContent = "CALCULATION IN PROGRESS";
   show("game");
   enableGameAudio();
-  tone(120, 0.3);
+  tone(260, 0.3);
   next();
 }
 function setPhase(phase) {
@@ -139,7 +150,7 @@ function setPhase(phase) {
 function setAnswerEnabled(enabled) {
   $("answer").disabled = !enabled;
   $("submit").disabled = !enabled;
-  $("calculator-toggle").hidden = !enabled;
+  $("calculator-toggle").hidden = !enabled || takingEnglish;
   if (!enabled) setCalculatorOpen(false);
 }
 
@@ -155,11 +166,16 @@ function updateThought() {
     return;
   }
   thought.dataset.mode = impatient ? "impatient" :
-    /[0-9]/.test($("answer").value) ? "typing" : "thinking";
+    (takingEnglish ? /[a-z]/i : /[0-9]/).test($("answer").value) ? "typing" : "thinking";
 }
 window.addEventListener("distraction:change", updateThought);
 
 function next() {
+  $("answer-form").hidden = false;
+  $("answer").inputMode = "decimal";
+  $("answer").maxLength = 24;
+  $("english-image").hidden = true;
+  $("english-options").hidden = true;
   document.body.classList.remove("danger");
   setPhase("reading");
   impatient = false;
@@ -172,8 +188,7 @@ function next() {
     takingRetake ? "01 / 01" : `${String(index + 1).padStart(2, "0")} / ${QUESTIONS.length}`;
   $("time").textContent = "—";
   $("timer-bar").style.width = "100%";
-  speak(takingRetake ? "這是你最後一次機會。先讀題。" :
-    index ? "下一題。先讀題。" : "快點，幫我把作業寫完。先讀題。");
+  speak("");
   $("mood").textContent = "小羅：正在出題";
 
   const question = $("question");
@@ -243,39 +258,49 @@ function next() {
 }
 
 function beginAnswer() {
+  speak("");
   setPhase("answering");
   updateThought();
   setAnswerEnabled(true);
-  $("mood").textContent = "小羅：等待運算";
-  speak("開始計算！");
+  $("mood").textContent = takingEnglish ? "小羅：等待作答" : "小羅：等待運算";
   deadline = performance.now() + (takingRetake ? CONFIG.retakeSeconds : CONFIG.seconds) * 1000;
-  $("answer").focus();
+  if ($("answer-form").hidden) $("english-options").firstElementChild.focus();
+  else $("answer").focus();
   tick();
 }
 function tick() {
   if (state !== "answering") return;
   const remaining = Math.max(0, (deadline - performance.now()) / 1000);
   const seconds = takingRetake ? CONFIG.retakeSeconds : CONFIG.seconds;
-  replayQuestionDistractions(seconds - remaining, remaining);
-  // 剩餘時間大於零時，避免四捨五入提前顯示 0.0。
-  $("time").textContent = `${(Math.ceil(remaining * 10) / 10).toFixed(1)} 秒`;
-  $("timer-bar").style.width = `${(remaining / seconds) * 100}%`;
-  if (remaining <= 7 && !impatient) {
-    impatient = true;
-    updateThought();
-    reaction("angry");
-    $("mood").textContent = "小羅：開始不耐煩";
-    speak("……你到底算好了沒有？");
-    document.body.classList.add("danger");
-    tone(90, 0.3);
-  }
+  if (!takingEnglish) replayQuestionDistractions(seconds - remaining, remaining);
+  updateAnswerTimer(remaining, seconds, $("time"), $("timer-bar"));
   if (remaining <= 0) {
-    finishAnswer(true);
+    if (takingEnglish) checkEnglishAnswer("", true);
+    else finishAnswer(true);
     return;
   }
-  countdownEffect.update(remaining, audio, soundOn ? gameAudioOutput : null, visualEffectStrength);
+  countdownEffect.update(remaining, visualEffectStrength);
   if (error404Triggered) errorSignal.update(remaining, visualEffectStrength);
   frame = requestAnimationFrame(tick);
+}
+// 數學和英文作業共用倒數顯示與小羅的不耐煩反應。
+function updateAnswerTimer(remaining, seconds, time, bar) {
+  // 剩餘時間大於零時，避免四捨五入提前顯示 0.0。
+  time.textContent = `${(Math.ceil(remaining * 10) / 10).toFixed(1)} 秒`;
+  bar.style.width = `${(remaining / seconds) * 100}%`;
+  if (remaining <= 7 && !impatient) {
+    impatient = true;
+    if (state === "answering") updateThought();
+    reaction("angry");
+    $("mood").textContent = "小羅：開始不耐煩";
+    document.body.classList.add("danger");
+    // 三聲逐漸升高的短音，最後一聲拉長，提示玩家時間快到了。
+    if (remaining > 0) {
+      tone(220, 0.12);
+      tone(262, 0.12, 0.14);
+      tone(370, 0.28, 0.28);
+    }
+  }
 }
 function parseAnswer(raw) {
   const s = raw.trim().replaceAll("−", "-").replaceAll("／", "/");
@@ -316,27 +341,30 @@ function finishAnswer(timeout = false) {
   const correct =
     !timeout && Math.abs(value - QUESTIONS[index].answer) < 0.0001;
   results.push({ raw: timeout ? "逾時未作答" : raw, correct, timeout });
-  if (timeout) {
-    reaction("timeout");
-    speak("太慢了！連這個也要想這麼久？我自己填！");
-    $("mood").textContent = "小羅：生氣";
-    tone(65, 0.5);
-  } else if (correct) {
-    reaction("idle", "correct");
-    speak("……");
-    $("mood").textContent = "小羅：繼續抄寫";
-    tone(300);
-  } else {
-    reaction("wrong");
-    speak("嗯？……是這樣算的嗎？算了，下一題。");
-    $("mood").textContent = "小羅：摸頭，感到疑惑";
-    tone(155, 0.25);
-  }
+  playAnswerReaction(correct, timeout);
   transition = setTimeout(() => {
     index++;
     if (index >= QUESTIONS.length) grade();
     else next();
   }, CONFIG.dialogueMs);
+}
+function playAnswerReaction(correct, timeout, dialogue = $("dialogue")) {
+  if (timeout) {
+    reaction("timeout");
+    speak("太慢了！連這個也要想這麼久？我自己填！", dialogue);
+    $("mood").textContent = "小羅：生氣";
+    tone(65, 0.5);
+  } else if (correct) {
+    reaction("idle", "correct");
+    speak("……", dialogue);
+    $("mood").textContent = "小羅：繼續抄寫";
+    tone(300);
+  } else {
+    reaction("wrong");
+    speak("嗯？……是這樣算的嗎？算了，下一題。", dialogue);
+    $("mood").textContent = "小羅：摸頭，感到疑惑";
+    tone(155, 0.25);
+  }
 }
 function grade(retakeResult) {
   muteDistractionSounds();
@@ -366,7 +394,8 @@ function grade(retakeResult) {
 function playEndingComic(number, retakeResult) {
   setPhase("ending-comic");
   show("ending-comic");
-  playComic($("ending-comic"), `結局 ${number} 漫畫`, 4, (page) => `end${number}_${page}.PNG`,
+  const pageCount = number === 1 ? 3 : 4;
+  playComic($("ending-comic"), `結局 ${number} 漫畫`, pageCount, (page) => `end${number}_${page}.PNG`,
     () => end(retakeResult));
 }
 function end(retakeResult) {
@@ -374,16 +403,19 @@ function end(retakeResult) {
   show("ending");
   const correct = results.filter((r) => r.correct).length;
   const passed = !retakeResult;
-  reaction(passed ? "sold" : "discarded");
+  reaction(passed ? "idle" : "discarded");
   $("ending-tag").textContent = passed
-    ? "ENDING 01 / RESEARCH PROPERTY"
+    ? "ENGLISH HOMEWORK"
     : "ENDING 02 / DISPOSED";
-  $("ending-title").textContent = passed ? "你算得太好了。" : "你是個沒用的東西。";
+  $("ending-title").textContent = passed ? "小羅還有英文作業呢" : "你是個沒用的東西。";
+  $("ending-story").hidden = passed;
   $("ending-story").textContent = passed
-    ? "老師發現這台老式人類計算機的異常準確率。小羅把你高價賣給了科學家。你被送進研究所，成為下一項實驗的編號。恭喜，你還有使用價值。"
+    ? ""
     : "小羅瞥了一眼你的補考卷，丟下這句話，然後闔上垃圾桶蓋。世界只剩下一片黑。";
+  $("restart").textContent = passed ? "繼續幫小羅完成英文作業" : "重新啟動";
+  $("restart").onclick = passed ? startEnglish : start;
   $("score").textContent =
-    `批改結果：${correct} / ${QUESTIONS.length} 題正確 · 正確率 ${Math.round((correct / QUESTIONS.length) * 100)}% · ${Math.ceil(CONFIG.passRate * QUESTIONS.length)} 題以上進入研究所`;
+    `批改結果：${correct} / ${QUESTIONS.length} 題正確 · 正確率 ${Math.round((correct / QUESTIONS.length) * 100)}%`;
   $("review").replaceChildren(
     ...results.map((r, i) => {
       const li = document.createElement("li");
@@ -398,12 +430,87 @@ function end(retakeResult) {
     $("review").append(item);
   }
   $("system").textContent = passed
-    ? "OWNERSHIP TRANSFERRED"
+    ? "MATH HOMEWORK COMPLETE"
     : "CONNECTION LOST";
   tone(passed ? 440 : 55, 0.8);
 }
+// 用同一個監聽器處理遊戲按鈕，也支援鍵盤觸發的點擊。
+document.addEventListener("click", (event) => {
+  if (!event.target.closest("button:not(:disabled)")) return;
+  enableGameAudio();
+  playGameSound("click");
+}, true);
 $("start").onclick = start;
-$("restart").onclick = start;
+// 英文題沿用遊戲畫面，依題型切換輸入欄或選項。
+function showEnglishQuestion() {
+  const { image, word, answer, choices } = ENGLISH_QUESTIONS[englishIndex];
+  const input = $("answer");
+  const options = $("english-options");
+  const art = $("english-image");
+  impatient = false;
+  reaction("idle");
+  $("progress-label").textContent = "英文作業";
+  $("progress").textContent = `${String(englishIndex + 1).padStart(2, "0")} / ${ENGLISH_QUESTIONS.length}`;
+  $("question").textContent = choices ? "選出「聖誕快樂」的正確英文拼法" : word;
+  $("answer-warning").textContent = "";
+  $("answer-form").hidden = Boolean(choices);
+  input.value = "";
+  input.inputMode = "text";
+  input.maxLength = answer.length;
+  art.hidden = !image;
+  if (image) art.src = image;
+  options.hidden = !choices;
+  options.replaceChildren();
+  if (choices) {
+    for (const choice of choices) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = choice;
+      button.onclick = () => checkEnglishAnswer(choice);
+      options.append(button);
+    }
+  }
+  beginAnswer();
+}
+
+function startEnglish() {
+  englishIndex = 0;
+  takingEnglish = true;
+  takingRetake = false;
+  show("game");
+  $("system").textContent = "ENGLISH HOMEWORK";
+  showEnglishQuestion();
+}
+
+function checkEnglishAnswer(answer, timeout = false) {
+  if (state !== "answering" || !takingEnglish) return;
+  timeout ||= performance.now() >= deadline;
+  const correct = !timeout && answer === ENGLISH_QUESTIONS[englishIndex].answer;
+  cancelAnimationFrame(frame);
+  setPhase("reaction");
+  document.body.classList.remove("danger");
+  setAnswerEnabled(false);
+  for (const button of $("english-options").children) button.disabled = true;
+  if (timeout) {
+    $("time").textContent = "0.0 秒";
+    $("timer-bar").style.width = "0%";
+  }
+  playAnswerReaction(correct, timeout);
+  transition = setTimeout(() => {
+    englishIndex++;
+    if (englishIndex < ENGLISH_QUESTIONS.length) {
+      showEnglishQuestion();
+      return;
+    }
+    setPhase("english-complete");
+    show(correct ? "christmas" : "english-complete");
+    if (correct) {
+      $("christmas-tree").src = "christmas-tree/index.html";
+      playGameSound("christmas");
+    }
+    $("system").textContent = "ENGLISH HOMEWORK COMPLETE";
+  }, CONFIG.dialogueMs);
+}
 $("start-retake").onclick = () => {
   if (state !== "retake") return;
   takingRetake = true;
@@ -414,11 +521,17 @@ $("start-retake").onclick = () => {
 };
 $("answer-form").onsubmit = (e) => {
   e.preventDefault();
+  if (takingEnglish) {
+    const answer = $("answer").value.trim().normalize("NFKC").toLowerCase();
+    if (answer && !$("answer-form").hidden) checkEnglishAnswer(answer);
+    return;
+  }
   finishAnswer();
 };
 $("answer").oninput = (event) => {
   if (event.isComposing || state !== "answering") return;
   updateThought();
+  if (takingEnglish) return;
   const value = $("answer").value;
   if (!takingRetake) queueAnswerDistractions(value);
   const unexpectedCharacters = /[^0-9+−.\s/／-]/.test(value);
@@ -444,15 +557,18 @@ $("sound").oninput = (event) => {
   const wasMuted = !soundOn;
   soundOn = soundVolume > 0;
   if (masterVolume) {
-    masterVolume.gain.setTargetAtTime(soundVolume, audio.currentTime, 0.01);
+    masterVolume.gain.setTargetAtTime(soundVolume * CONFIG.soundBoost, audio.currentTime, 0.01);
   }
-  setDistractionVolume(soundVolume);
+  setGameSoundVolume(soundVolume);
   if (!soundOn) {
     muteDistractionSounds();
-    countdownEffect.stopSound();
+    stopGameSound("click");
+    stopGameSound("countdown");
+    stopGameSound("christmas");
   } else if (wasMuted || audio?.state !== "running") {
     enableGameAudio();
   }
 };
 updateDial($("fx"));
-updateDial($("sound"));
+soundVolume = updateDial($("sound"));
+soundOn = soundVolume > 0;

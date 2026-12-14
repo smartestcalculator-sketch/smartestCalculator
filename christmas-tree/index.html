@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Merry Christmas</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <p id="message" class="sr-only" aria-live="polite"></p>
+    <button id="advance" type="button">點一下繼續</button>
+    <a id="home-link" href="../index.html" target="_top" hidden>回到首頁</a>
+    <form id="wish-form" hidden>
+      <label class="sr-only" for="wish">輸入新年願望</label>
+      <input id="wish" required maxlength="160" autocomplete="off" placeholder="輸入願望，按 Enter 許願" />
+      <button type="submit">許願 ↵</button>
+    </form>
+    <script src="script.js"></script>
+  </body>
+</html>
